@@ -1,8 +1,17 @@
 # -*- coding: utf-8 -*-
 """
 interpreter.py
-Tabla de símbolos, gestión (validación) de tipos y ejecución del
-lenguaje ESP a partir del AST generado por esp_parser.py.
+
+Tabla de símbolos, validación de tipos (análisis semántico) y
+ejecución del lenguaje ESP, a partir del AST que entrega esp_parser.py.
+
+Este archivo hace dos cosas a la vez:
+1. Semántico: revisa que las operaciones tengan sentido de tipos
+   (ej. no sumar un texto con un booleano, no asignar un 'txt' a
+   una variable 'ent').
+2. Ejecución: si el análisis semántico pasa, corre de verdad las
+   instrucciones y produce la salida del programa (lo que imprime
+   ver()).
 """
 
 from esp_ast import (
@@ -10,11 +19,18 @@ from esp_ast import (
     Numero, Cadena, Booleano, Identificador, OperacionBinaria, OperacionUnaria,
 )
 
+# Traduce los tipos internos (en mayúsculas, como los usa el parser)
+# a la palabra que el usuario realmente escribió en su código, para
+# que los mensajes de error se lean en el mismo lenguaje ESP.
 NOMBRE_TIPO = {"ENT": "ent", "DEC": "dec", "TXT": "txt", "LOG": "log"}
 
 
 class SemanticErrorESP(Exception):
-    """Error semántico: violación de las reglas de tipos del lenguaje ESP."""
+    """
+    Error semántico: la sintaxis está bien, pero se viola una regla
+    de tipos del lenguaje (ej. mezclar tipos incompatibles, usar una
+    variable no declarada, etc.)
+    """
 
     def __init__(self, mensaje, linea):
         self.mensaje = mensaje
@@ -23,7 +39,10 @@ class SemanticErrorESP(Exception):
 
 
 class RuntimeErrorESP(Exception):
-    """Error en tiempo de ejecución (ej. división por cero)."""
+    """
+    Error que solo puede detectarse mientras el programa corre, no
+    antes (ej. división entre cero, o un ciclo que nunca termina).
+    """
 
     def __init__(self, mensaje, linea):
         self.mensaje = mensaje
@@ -33,15 +52,18 @@ class RuntimeErrorESP(Exception):
 
 class SymbolTable:
     """
-    Tabla de símbolos del compilador ESP.
-    Guarda, por cada variable: nombre, tipo, valor y línea de declaración.
+    Guarda todas las variables declaradas durante la ejecución:
+    su nombre, tipo, valor actual y en qué línea se declararon.
+    También se usa para mostrar la tabla de símbolos en la interfaz.
     """
 
     def __init__(self):
         self._tabla = {}
-        self.historial = []  # para mostrar en la UI el orden de declaración
+        self.historial = []  # orden de declaración, para mostrarlo en la UI
 
     def declarar(self, nombre, tipo, valor, linea):
+        # No se permite declarar la misma variable dos veces: si ya
+        # existe, es un error semántico (no un simple sobreescribir).
         if nombre in self._tabla:
             raise SemanticErrorESP(
                 f"la variable '{nombre}' ya fue declarada anteriormente "
@@ -52,17 +74,15 @@ class SymbolTable:
         self.historial.append(nombre)
 
     def asignar(self, nombre, valor, linea):
+        # A diferencia de declarar(), aquí la variable SÍ debe existir
+        # ya (se está cambiando su valor, no creándola).
         if nombre not in self._tabla:
-            raise SemanticErrorESP(
-                f"la variable '{nombre}' no ha sido declarada", linea
-            )
+            raise SemanticErrorESP(f"la variable '{nombre}' no ha sido declarada", linea)
         self._tabla[nombre]["valor"] = valor
 
     def obtener(self, nombre, linea):
         if nombre not in self._tabla:
-            raise SemanticErrorESP(
-                f"la variable '{nombre}' no ha sido declarada", linea
-            )
+            raise SemanticErrorESP(f"la variable '{nombre}' no ha sido declarada", linea)
         return self._tabla[nombre]
 
     def tipo_de(self, nombre, linea):
@@ -72,23 +92,32 @@ class SymbolTable:
         return self.obtener(nombre, linea)["valor"]
 
     def como_lista(self):
-        """Para mostrar la tabla de símbolos en la interfaz."""
+        # Convierte la tabla interna (un diccionario) en una lista de
+        # filas, en el orden en que se declararon las variables, para
+        # que se pueda mostrar como tabla en la interfaz.
         filas = []
         for nombre in self.historial:
             info = self._tabla[nombre]
-            filas.append(
-                {
-                    "Variable": nombre,
-                    "Tipo": NOMBRE_TIPO.get(info["tipo"], info["tipo"]),
-                    "Valor": info["valor"],
-                    "Línea declarada": info["linea"],
-                }
-            )
+            filas.append({
+                "Variable": nombre,
+                "Tipo": NOMBRE_TIPO.get(info["tipo"], info["tipo"]),
+                "Valor": info["valor"],
+                "Línea declarada": info["linea"],
+            })
         return filas
 
 
 def _tipo_valor(valor):
-    """Deduce el tipo ESP de un valor Python en tiempo de ejecución."""
+    """
+    Dado un valor de Python ya calculado (ej. 20, "Ana", True),
+    deduce a qué tipo ESP corresponde. Esto es lo que le permite al
+    intérprete comparar "lo que se está intentando guardar" contra
+    "lo que la variable espera".
+
+    El orden de los isinstance() importa: en Python, bool es
+    subclase de int, así que hay que revisar bool ANTES que int,
+    o "True" terminaría clasificado como entero en vez de lógico.
+    """
     if isinstance(valor, bool):
         return "LOG"
     if isinstance(valor, int):
@@ -101,6 +130,11 @@ def _tipo_valor(valor):
 
 
 def _formatear(valor):
+    # Cómo se muestra cada valor cuando se imprime con ver() o se
+    # concatena con "+". Los booleanos de Python (True/False) se
+    # muestran con las palabras del lenguaje ESP (cierto/falso), para
+    # que la salida se vea coherente con la sintaxis que el usuario
+    # escribió.
     if isinstance(valor, bool):
         return "cierto" if valor else "falso"
     return str(valor)
@@ -108,15 +142,18 @@ def _formatear(valor):
 
 class Interpreter:
     """
-    Ejecuta el AST del lenguaje ESP.
-    Aplica las reglas semánticas (gestión de tipos) durante la ejecución
-    y mantiene la tabla de símbolos actualizada.
+    Recorre el AST recursivamente. Por cada tipo de nodo hay un
+    método _exec_xxx (para instrucciones) o se resuelve dentro de
+    _evaluar (para expresiones). Mantiene su propia tabla de símbolos
+    y una lista de salida con todo lo que se imprimió con ver().
     """
 
     def __init__(self, entradas_simuladas=None):
         self.tabla = SymbolTable()
-        self.salida = []  # líneas producidas por 'ver'
-        # cola de valores para 'pedir' (usada en modo Streamlit / pruebas)
+        self.salida = []
+        # Cuando se corre desde Streamlit no hay una consola real para
+        # pedir datos con input(), así que se puede pasar de antemano
+        # una lista de valores que van "entrando" en cada pedir(...).
         self._entradas = list(entradas_simuladas) if entradas_simuladas else []
 
     # ---------- API pública ----------
@@ -129,6 +166,8 @@ class Interpreter:
     # ---------- instrucciones ----------
 
     def _ejecutar_instruccion(self, nodo):
+        # Despacho simple según el tipo de nodo: cada tipo de
+        # instrucción del AST tiene su propio método de ejecución.
         if isinstance(nodo, Declaracion):
             self._exec_declaracion(nodo)
         elif isinstance(nodo, Asignacion):
@@ -147,11 +186,15 @@ class Interpreter:
             raise RuntimeErrorESP(f"instrucción no soportada: {nodo}", getattr(nodo, "linea", 0))
 
     def _exec_declaracion(self, nodo: Declaracion):
-        valor = None
         if nodo.expr is not None:
+            # Si trae valor inicial, se evalúa la expresión y se
+            # valida que su tipo calce con el tipo declarado.
             valor = self._evaluar(nodo.expr)
             self._validar_asignacion(nodo.tipo, valor, nodo.linea, nodo.nombre)
         else:
+            # Sin valor inicial ("ent edad;"), se usa un valor por
+            # defecto según el tipo, para que la variable no quede
+            # sin ningún valor utilizable.
             valor = {"ENT": 0, "DEC": 0.0, "TXT": "", "LOG": False}[nodo.tipo]
         self.tabla.declarar(nodo.nombre, nodo.tipo, valor, nodo.linea)
 
@@ -163,7 +206,7 @@ class Interpreter:
 
     def _exec_si(self, nodo: Si):
         condicion = self._evaluar(nodo.condicion)
-        self._validar_tipo_logico(condicion, nodo.linea)
+        self._validar_tipo_logico(condicion, nodo.linea)  # la condición debe ser 'log'
         if condicion:
             for instr in nodo.bloque_si:
                 self._ejecutar_instruccion(instr)
@@ -172,7 +215,10 @@ class Interpreter:
                 self._ejecutar_instruccion(instr)
 
     def _exec_ciclo(self, nodo: Ciclo):
-        MAX_ITERACIONES = 100000  # protección contra ciclos infinitos
+        # Límite de seguridad: si el usuario escribe una condición
+        # que nunca se vuelve falsa, esto evita que el programa se
+        # quede colgado para siempre.
+        MAX_ITERACIONES = 100000
         contador = 0
         while True:
             condicion = self._evaluar(nodo.condicion)
@@ -183,14 +229,12 @@ class Interpreter:
                 self._ejecutar_instruccion(instr)
             contador += 1
             if contador > MAX_ITERACIONES:
-                raise RuntimeErrorESP(
-                    "se alcanzó el límite de iteraciones de 'ciclo' "
-                    "(posible ciclo infinito)",
-                    nodo.linea,
-                )
+                raise RuntimeErrorESP("se alcanzó el límite de iteraciones de 'ciclo'", nodo.linea)
 
     def _exec_veces(self, nodo: Veces):
         MAX_ITERACIONES = 100000
+        # La inicialización se ejecuta una sola vez, antes de entrar
+        # al ciclo (declara o asigna la variable de control, ej. i).
         self._ejecutar_instruccion(nodo.inicializacion)
         contador = 0
         while True:
@@ -200,20 +244,21 @@ class Interpreter:
                 break
             for instr in nodo.bloque:
                 self._ejecutar_instruccion(instr)
+            # La actualización (ej. i = i + 1) se hace al final de
+            # cada vuelta, después del cuerpo del ciclo.
             self._exec_asignacion(nodo.actualizacion)
             contador += 1
             if contador > MAX_ITERACIONES:
-                raise RuntimeErrorESP(
-                    "se alcanzó el límite de iteraciones de 'veces' "
-                    "(posible ciclo infinito)",
-                    nodo.linea,
-                )
+                raise RuntimeErrorESP("se alcanzó el límite de iteraciones de 'veces'", nodo.linea)
 
     def _exec_ver(self, nodo: Ver):
         valor = self._evaluar(nodo.expr)
         self.salida.append(_formatear(valor))
 
     def _exec_pedir(self, nodo: Pedir):
+        # La variable ya debe existir (se declaró antes con "ent edad;",
+        # por ejemplo); pedir() solo le asigna el valor que ingresa
+        # el usuario, convertido al tipo con el que se declaró.
         tipo_declarado = self.tabla.tipo_de(nodo.nombre, nodo.linea)
         if self._entradas:
             crudo = self._entradas.pop(0)
@@ -230,6 +275,9 @@ class Interpreter:
             else:
                 valor = str(crudo)
         except ValueError:
+            # Si el usuario escribe algo que no se puede convertir
+            # (ej. "abc" para una variable 'ent'), se reporta como
+            # error semántico, no como un crash del programa.
             raise SemanticErrorESP(
                 f"el valor ingresado para '{nodo.nombre}' no es compatible "
                 f"con el tipo '{NOMBRE_TIPO[tipo_declarado]}'",
@@ -238,13 +286,27 @@ class Interpreter:
 
         self.tabla.asignar(nodo.nombre, valor, nodo.linea)
 
-    # ---------- validación de tipos (gestión de tipos) ----------
+    # ---------- validación de tipos ----------
 
     def _validar_asignacion(self, tipo_declarado, valor, linea, nombre):
+        """
+        Reglas de compatibilidad al guardar un valor en una variable:
+
+        - Regla general: el tipo del valor debe ser exactamente igual
+          al tipo declarado (un 'txt' solo admite 'txt', un 'log'
+          solo admite 'log', etc).
+
+        - Única excepción: se permite guardar un 'ent' en una
+          variable 'dec' (ampliación numérica), porque un entero
+          siempre se puede representar como decimal sin perder
+          información (20 -> 20.0). Al revés no se permite, porque
+          un 'dec' sí puede perder información al forzarlo a 'ent'
+          (85.5 -> 85 trunca la parte decimal).
+        """
         tipo_valor = _tipo_valor(valor)
 
         if tipo_declarado == "DEC" and tipo_valor == "ENT":
-            return  # se permite ampliar ent -> dec
+            return
         if tipo_declarado == tipo_valor:
             return
 
@@ -255,6 +317,9 @@ class Interpreter:
         )
 
     def _validar_tipo_logico(self, valor, linea):
+        # Las condiciones de si/ciclo/veces deben resultar en un
+        # valor lógico (true/false); no se permite, por ejemplo,
+        # poner directamente un número como condición.
         if not isinstance(valor, bool):
             raise SemanticErrorESP(
                 f"se esperaba una expresión de tipo 'log' en la condición, "
@@ -265,6 +330,9 @@ class Interpreter:
     # ---------- evaluación de expresiones ----------
 
     def _evaluar(self, nodo):
+        # Igual que _ejecutar_instruccion, pero para nodos de
+        # expresión: cada tipo de nodo sabe cómo convertirse en un
+        # valor concreto de Python.
         if isinstance(nodo, Numero):
             return nodo.valor
         if isinstance(nodo, Cadena):
@@ -286,10 +354,7 @@ class Interpreter:
             return not valor
         if nodo.operador == "-":
             if _tipo_valor(valor) not in ("ENT", "DEC"):
-                raise SemanticErrorESP(
-                    "el operador '-' unario requiere un valor numérico (ent/dec)",
-                    nodo.linea,
-                )
+                raise SemanticErrorESP("el operador '-' unario requiere un valor numérico (ent/dec)", nodo.linea)
             return -valor
         raise RuntimeErrorESP(f"operador unario no soportado: {nodo.operador}", nodo.linea)
 
@@ -297,7 +362,12 @@ class Interpreter:
         op = nodo.operador
         izq = self._evaluar(nodo.izquierda)
 
-        # cortocircuito para 'y' / 'o'
+        # 'y' / 'o' se evalúan con corto-circuito: si el resultado ya
+        # queda decidido con el lado izquierdo, ni siquiera se evalúa
+        # el lado derecho. Además de ser más eficiente, esto es lo
+        # que permite escribir condiciones seguras como
+        # "x != 0 y (10 / x) > 1" sin que la división se ejecute
+        # cuando x ya es 0.
         if op == "y":
             self._validar_tipo_logico(izq, nodo.linea)
             if not izq:
@@ -313,12 +383,17 @@ class Interpreter:
             self._validar_tipo_logico(der, nodo.linea)
             return der
 
+        # Para el resto de operadores sí hace falta el valor de
+        # ambos lados antes de decidir nada.
         der = self._evaluar(nodo.derecha)
         tipo_izq, tipo_der = _tipo_valor(izq), _tipo_valor(der)
         numericos = {"ENT", "DEC"}
 
         if op == "+":
-            # concatenación de texto si alguno de los dos es 'txt'
+            # "+" tiene doble uso: suma numérica o concatenación de
+            # texto. Si cualquiera de los dos lados es texto, el
+            # resultado es concatenación (y el otro lado se formatea
+            # a texto automáticamente, ej. "Contador: " + 3).
             if tipo_izq == "TXT" or tipo_der == "TXT":
                 return _formatear(izq) + _formatear(der)
             if tipo_izq in numericos and tipo_der in numericos:
@@ -345,16 +420,13 @@ class Interpreter:
 
         if op in (">", "<", ">=", "<="):
             if tipo_izq not in numericos or tipo_der not in numericos:
-                raise SemanticErrorESP(
-                    f"el operador '{op}' requiere operandos numéricos (ent/dec)",
-                    nodo.linea,
-                )
-            return {
-                ">": izq > der, "<": izq < der,
-                ">=": izq >= der, "<=": izq <= der,
-            }[op]
+                raise SemanticErrorESP(f"el operador '{op}' requiere operandos numéricos (ent/dec)", nodo.linea)
+            return {">": izq > der, "<": izq < der, ">=": izq >= der, "<=": izq <= der}[op]
 
         if op in ("==", "!="):
+            # No se permite comparar tipos distintos entre sí (ej.
+            # comparar un número contra un texto no tiene sentido y
+            # se marca como error, en vez de simplemente dar "falso").
             if tipo_izq != tipo_der:
                 raise SemanticErrorESP(
                     f"no se pueden comparar tipos distintos "

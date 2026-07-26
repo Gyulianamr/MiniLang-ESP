@@ -1,8 +1,20 @@
 # -*- coding: utf-8 -*-
 """
 app.py
-Interfaz visual en Streamlit para el Mini Compilador de MiniLang ESP.
-Creado por: Genesis & Anny · IS913 Diseño de Compiladores · UNAH
+
+Interfaz visual del Mini Compilador MiniLang ESP.
+
+Proyecto Final
+IS913 Diseño de Compiladores - UNAH
+
+Incluye:
+- Editor de código con números de línea
+- Compilación del lenguaje ESP
+- Visualización de tokens
+- AST
+- Código intermedio
+- Optimización
+- Código final VM
 """
 
 import base64
@@ -10,509 +22,792 @@ import pathlib
 import pandas as pd
 import streamlit as st
 
+# Editor avanzado con números de línea
+from streamlit_ace import st_ace
+
 from compiler import compilar
+
+
+# =====================================================
+# CONFIGURACIÓN PRINCIPAL
+# =====================================================
 
 st.set_page_config(
     page_title="MiniLang ESP",
     page_icon="🌸",
     layout="wide",
-    initial_sidebar_state="collapsed",  # Oculto por defecto para limpiar la interfaz inicial
+    initial_sidebar_state="collapsed",
 )
 
-# ---------------------------------------------------------------------------
-# Estilos CSS (Tema Pastel, Limpio, Moderno y Sin Barra Lateral Pesada)
-# ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <style>
-    .stApp { background: #fdfcff; color: #4a5568; font-family: 'Inter', sans-serif; }
-    [data-testid="stSidebar"] { display: none; }
 
-    .hero-container {
-        background: linear-gradient(135deg, #f3e8ff 0%, #e0f2fe 100%);
-        border: 1px solid #e2e8f0;
-        border-radius: 20px;
-        padding: 2rem 2.5rem;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 10px 25px -5px rgba(216, 180, 254, 0.2);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-    .titulo-esp {
-        font-size: 2.5rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-        color: #6b21a8;
-        margin-bottom: 0px;
-    }
-    .subtitulo-esp {
-        color: #475569;
-        font-size: 1rem;
-        margin-top: 0.4rem;
-        margin-bottom: 0;
-        font-weight: 500;
-    }
+# =====================================================
+# ESTILOS VISUALES
+# (nota: todo el HTML se genera SIN indentación de 4+
+# espacios por línea; si no, Streamlit/Markdown lo
+# interpreta como bloque de código y lo muestra como
+# texto plano en vez de renderizarlo)
+# =====================================================
 
-    .tarjeta {
-        background: #ffffff;
-        border: 1px solid #e9d5ff;
-        border-radius: 16px;
-        padding: 1.5rem;
-        margin-bottom: 1.2rem;
-        box-shadow: 0 4px 12px rgba(216, 180, 254, 0.15);
-    }
-    .tarjeta h4 {
-        margin-top: 0;
-        color: #581c87;
-        font-weight: 700;
-        font-size: 1.2rem;
-        border-bottom: 2px solid #f3e8ff;
-        padding-bottom: 0.75rem;
-        margin-bottom: 1rem;
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
+st.markdown("""
+<style>
+.stApp {
+background:#fdfcff;
+color:#334155;
+font-family:'Inter', sans-serif;
+}
+[data-testid="stSidebar"] { display:none; }
 
-    .badge-ok {
-        background: #dcfce7; color: #166534; border: 1px solid #bbf7d0;
-        padding: 6px 16px; border-radius: 999px; font-weight: 600; font-size: 0.9rem;
-        display: inline-flex; align-items: center; gap: 0.4rem;
-    }
-    .badge-error {
-        background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;
-        padding: 6px 16px; border-radius: 999px; font-weight: 600; font-size: 0.9rem;
-        display: inline-flex; align-items: center; gap: 0.4rem;
-    }
+/* Encabezado */
+.titulo { font-size:34px; font-weight:800; color:#6b21a8; margin-bottom:0px; }
+.subtitulo { color:#64748b; font-size:14px; margin-top:4px; }
 
-    .consola {
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 10px;
-        padding: 1.2rem;
-        font-family: 'JetBrains Mono', monospace;
-        color: #0f766e;
-        min-height: 140px;
-        max-height: 250px;
-        overflow-y: auto;
-        white-space: pre-wrap;
-        font-size: 0.95rem;
-    }
-    .error-box {
-        background: #fff1f2;
-        border-left: 4px solid #f43f5e;
-        border-radius: 6px;
-        padding: 0.8rem 1rem;
-        color: #be123c;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.9rem;
-        margin-bottom: 0.6rem;
-        border: 1px solid #ffe4e6;
-    }
+/* Consola */
+.consola {
+background:#0f172a;
+color:#38bdf8;
+padding:15px;
+border-radius:12px;
+font-family:monospace;
+min-height:150px;
+}
 
-    .stTextArea textarea {
-        font-family: 'JetBrains Mono', monospace !important;
-        font-size: 0.95rem !important;
-        background-color: #faf5ff !important;
-        color: #3b0764 !important;
-        border: 1px solid #d8b4fe !important;
-        border-radius: 10px !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+/* Errores */
+.error-box {
+background:#fee2e2;
+border-left:5px solid #dc2626;
+padding:12px;
+border-radius:8px;
+color:#991b1b;
+margin-bottom:10px;
+}
 
-# ---------------------------------------------------------------------------
-# Manual de usuario: se carga UNA VEZ desde el archivo que viaja con el
-# proyecto (Manual_Usuario_ESP.pdf). Cualquier persona que abra la app ve el
-# manual de inmediato, sin tener que subir nada — el PDF ya viene incluido.
-# ---------------------------------------------------------------------------
-RUTA_MANUAL_PDF = pathlib.Path(__file__).parent / "Manual_Usuario_ESP.pdf"
+/* Editor */
+textarea { font-family:'JetBrains Mono', monospace !important; }
+
+/* Stepper del pipeline */
+.pipeline { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 4px 0; }
+.paso {
+background:#f3e8ff;
+border:1px solid #d8b4fe;
+color:#6b21a8;
+padding:6px 14px;
+border-radius:999px;
+font-size:13px;
+font-weight:600;
+white-space:nowrap;
+}
+.flecha { color:#c084fc; font-weight:700; }
+
+/* Nodo AST */
+.nodo { text-align:center; margin:10px; }
+.caja {
+display:inline-block;
+background:#f3e8ff;
+border:2px solid #9333ea;
+padding:10px 14px;
+border-radius:12px;
+font-weight:bold;
+color:#581c87;
+font-size:13px;
+}
+.hijos { display:flex; justify-content:center; gap:18px; margin-top:0; flex-wrap:wrap; }
+
+/* Grupo con etiqueta (condición / entonces / sino / bloque...) */
+.grupo { display:flex; flex-direction:column; align-items:center; }
+.grupo-etiqueta {
+font-size:11px;
+color:#9333ea;
+font-weight:700;
+text-transform:uppercase;
+letter-spacing:0.03em;
+margin-bottom:6px;
+}
+
+/* Líneas conectoras entre nodo padre e hijos, para que se lea
+   como un árbol real y no como cajas sueltas. */
+.hijos:not(:empty) {
+position:relative;
+padding-top:40px;
+}
+.hijos:not(:empty)::before {
+content:"";
+position:absolute;
+top:0;
+left:50%;
+width:2px;
+height:20px;
+background:#c4b5fd;
+transform:translateX(-50%);
+}
+.hijos:not(:empty):not(:has(> *:only-child))::after {
+content:"";
+position:absolute;
+top:20px;
+left:12%;
+right:12%;
+height:2px;
+background:#c4b5fd;
+}
+.hijos:not(:empty) > * { position:relative; }
+.hijos:not(:empty):has(> *:only-child) > *::before {
+content:"";
+position:absolute;
+top:-40px;
+left:50%;
+width:2px;
+height:40px;
+background:#c4b5fd;
+transform:translateX(-50%);
+}
+.hijos:not(:empty):not(:has(> *:only-child)) > *::before {
+content:"";
+position:absolute;
+top:-20px;
+left:50%;
+width:2px;
+height:20px;
+background:#c4b5fd;
+transform:translateX(-50%);
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# =====================================================
+# CARGAR MANUAL PDF
+# =====================================================
+
+RUTA_MANUAL = pathlib.Path(__file__).parent / "Manual_Usuario_ESP.pdf"
 
 
 @st.cache_data
-def cargar_manual_pdf_base64():
-    if RUTA_MANUAL_PDF.exists():
-        datos = RUTA_MANUAL_PDF.read_bytes()
+def cargar_pdf():
+    if RUTA_MANUAL.exists():
+        datos = RUTA_MANUAL.read_bytes()
         return datos, base64.b64encode(datos).decode("utf-8")
     return None, None
 
 
-MANUAL_PDF_BYTES, MANUAL_PDF_BASE64 = cargar_manual_pdf_base64()
+PDF_BYTES, PDF_BASE64 = cargar_pdf()
 
-# ---------------------------------------------------------------------------
-# Función para formatear recursivamente el AST basado en esp_ast.py
-# ---------------------------------------------------------------------------
+
+# =====================================================
+# GENERADOR DE AST EN TEXTO
+# Sirve para mostrar la estructura del árbol generado
+# por el parser (usado como respaldo/depuración).
+# =====================================================
+
 def formatear_ast(nodo, nivel=0):
     if nodo is None:
-        return "  " * nivel + "• None\n"
+        return ""
 
-    prefijo = "  " * nivel
-    resultado = ""
-    nombre_clase = type(nodo).__name__
-    linea_info = f" (Línea {getattr(nodo, 'linea', '?')})" if hasattr(nodo, 'linea') else ""
+    espacio = "   " * nivel
+    nombre = type(nodo).__name__
+    resultado = f"{espacio}🌳 {nombre}\n"
 
-    if nombre_clase == "Programa":
-        resultado += f"{prefijo}🌳 Programa{linea_info}\n"
-        for inst in getattr(nodo, 'instrucciones', []):
-            resultado += formatear_ast(inst, nivel + 1)
-    elif nombre_clase == "Declaracion":
-        resultado += f"{prefijo}📌 Declaración [{getattr(nodo, 'tipo', '')}] '{getattr(nodo, 'nombre', '')}'{linea_info}\n"
-        if getattr(nodo, 'expr', None):
-            resultado += f"{prefijo}  └── Valor:\n"
-            resultado += formatear_ast(nodo.expr, nivel + 2)
-    elif nombre_clase == "Asignacion":
-        resultado += f"{prefijo}✏️ Asignación '{getattr(nodo, 'nombre', '')}'{linea_info}\n"
-        if getattr(nodo, 'expr', None):
-            resultado += formatear_ast(nodo.expr, nivel + 1)
-    elif nombre_clase == "Si":
-        resultado += f"{prefijo}🔀 Condicional (Si){linea_info}\n"
-        resultado += f"{prefijo}  ├── Condición:\n"
-        resultado += formatear_ast(nodo.condicion, nivel + 2)
-        resultado += f"{prefijo}  ├── Bloque Sí:\n"
-        for inst in getattr(nodo, 'bloque_si', []):
-            resultado += formatear_ast(inst, nivel + 2)
-        if getattr(nodo, 'bloque_sino', None):
-            resultado += f"{prefijo}  └── Bloque Sino:\n"
-            for inst in nodo.bloque_sino:
-                resultado += formatear_ast(inst, nivel + 2)
-    elif nombre_clase == "Ciclo":
-        resultado += f"{prefijo}🔄 Ciclo (Mientras){linea_info}\n"
-        resultado += f"{prefijo}  ├── Condición:\n"
-        resultado += formatear_ast(nodo.condicion, nivel + 2)
-        resultado += f"{prefijo}  └── Bloque:\n"
-        for inst in getattr(nodo, 'bloque', []):
-            resultado += formatear_ast(inst, nivel + 2)
-    elif nombre_clase == "Veces":
-        resultado += f"{prefijo}🔁 Ciclo (Veces / For){linea_info}\n"
-        resultado += f"{prefijo}  ├── Inicialización:\n"
-        resultado += formatear_ast(getattr(nodo, 'inicializacion', None), nivel + 2)
-        resultado += f"{prefijo}  ├── Condición:\n"
-        resultado += formatear_ast(getattr(nodo, 'condicion', None), nivel + 2)
-        resultado += f"{prefijo}  └── Bloque:\n"
-        for inst in getattr(nodo, 'bloque', []):
-            resultado += formatear_ast(inst, nivel + 2)
-    elif nombre_clase == "Ver":
-        resultado += f"{prefijo}👁️ Imprimir (Ver){linea_info}\n"
+    if hasattr(nodo, "instrucciones"):
+        for hijo in nodo.instrucciones:
+            resultado += formatear_ast(hijo, nivel + 1)
+    elif hasattr(nodo, "expr") and nodo.expr:
         resultado += formatear_ast(nodo.expr, nivel + 1)
-    elif nombre_clase == "Pedir":
-        resultado += f"{prefijo}📥 Leer (Pedir) '{getattr(nodo, 'nombre', '')}'{linea_info}\n"
-    elif nombre_clase == "Numero":
-        resultado += f"{prefijo}🔢 Número: {getattr(nodo, 'valor', '')}{linea_info}\n"
-    elif nombre_clase == "Cadena":
-        resultado += f"{prefijo}💬 Cadena: \"{getattr(nodo, 'valor', '')}\"{linea_info}\n"
-    elif nombre_clase == "Booleano":
-        resultado += f"{prefijo}⚖️ Booleano: {getattr(nodo, 'valor', '')}{linea_info}\n"
-    elif nombre_clase == "Identificador":
-        resultado += f"{prefijo}🏷️ Variable: {getattr(nodo, 'nombre', '')}{linea_info}\n"
-    elif nombre_clase == "OperacionBinaria":
-        resultado += f"{prefijo}⚙️ Op. Binaria [{getattr(nodo, 'operador', '')}]{linea_info}\n"
-        resultado += formatear_ast(nodo.izquierda, nivel + 1)
-        resultado += formatear_ast(nodo.derecha, nivel + 1)
-    elif nombre_clase == "OperacionUnaria":
-        resultado += f"{prefijo}⚡ Op. Unaria [{getattr(nodo, 'operador', '')}]{linea_info}\n"
-        resultado += formatear_ast(nodo.expr, nivel + 1)
-    else:
-        resultado += f"{prefijo}📦 {nombre_clase}{linea_info}\n"
+
     return resultado
 
-# ---------------------------------------------------------------------------
-# Ejemplos predefinidos
-# ---------------------------------------------------------------------------
-EJEMPLO_BASICO = """inicio() {
+
+# =====================================================
+# GENERADOR AST VISUAL HTML
+#
+# IMPORTANTE: se construye SIN saltos de línea ni
+# indentación entre etiquetas. Si el HTML resultante
+# tiene líneas que empiezan con 4+ espacios, Streamlit
+# lo renderiza como bloque de código (texto plano) en
+# vez de HTML real. Por eso todo va en una sola línea
+# por nodo.
+#
+# Las etiquetas están adaptadas a las clases reales de
+# esp_ast.py (Programa, Declaracion, Si, Ciclo, Veces,
+# Ver, Pedir, Numero, Cadena, Booleano, Identificador,
+# OperacionBinaria, OperacionUnaria). Los hijos con más
+# de un rol (ej. condición / entonces / sino) llevan una
+# etiqueta pequeña encima para que se entienda qué es
+# cada rama.
+# =====================================================
+
+NOMBRES_BONITOS = {
+    "Programa": "Programa",
+    "Declaracion": "Declaración",
+    "Asignacion": "Asignación",
+    "Si": "Si",
+    "Ciclo": "Ciclo (mientras)",
+    "Veces": "Veces (for)",
+    "Ver": "Ver",
+    "Pedir": "Pedir",
+    "Numero": "Número",
+    "Cadena": "Cadena",
+    "Booleano": "Booleano",
+    "Identificador": "Identificador",
+    "OperacionBinaria": "Operación",
+    "OperacionUnaria": "Operación unaria",
+}
+
+# Atributos que no aportan a la lectura del árbol (metadata
+# interna usada solo para reportar errores por línea).
+_ATRIBUTOS_IGNORADOS = {"linea", "columna", "col", "pos", "posicion", "line", "es_decimal"}
+
+
+def _es_nodo_ast(valor):
+    """True si 'valor' es un objeto de nodo del AST (no un texto/número/bool)."""
+    return hasattr(valor, "__dict__") and not isinstance(valor, (str, int, float, bool))
+
+
+def _caja(contenido, hijos_html=""):
+    return (
+        f'<div class="nodo">'
+        f'<div class="caja">{contenido}</div>'
+        f'<div class="hijos">{hijos_html}</div>'
+        f'</div>'
+    )
+
+
+def _grupo(etiqueta, html_interno):
+    """Envuelve el html de un hijo con una pequeña etiqueta encima
+    (ej. 'condición', 'entonces', 'sino') para que se entienda su rol."""
+    if not html_interno:
+        return ""
+    return f'<div class="grupo"><div class="grupo-etiqueta">{etiqueta}</div>{html_interno}</div>'
+
+
+def _ast_html_generico(nodo):
+    """Respaldo automático para cualquier clase de nodo no contemplada
+    explícitamente abajo: recorre todos sus atributos, mostrando los
+    nodos como hijos y los valores simples como texto en la caja."""
+    nombre = type(nodo).__name__
+    etiquetas = []
+    hijos_html = ""
+
+    for attr, valor in vars(nodo).items():
+        if attr in _ATRIBUTOS_IGNORADOS or attr.startswith("_") or valor is None:
+            continue
+        if isinstance(valor, (list, tuple)):
+            if any(_es_nodo_ast(v) for v in valor):
+                for v in valor:
+                    hijos_html += ast_html(v) if _es_nodo_ast(v) else ""
+            elif valor:
+                etiquetas.append(f"{attr}: {', '.join(str(v) for v in valor)}")
+        elif _es_nodo_ast(valor):
+            hijos_html += ast_html(valor)
+        else:
+            etiquetas.append(f"{attr}: {valor}")
+
+    contenido = nombre
+    for etiqueta in etiquetas:
+        contenido += f"<br>{etiqueta}"
+
+    return _caja(contenido, hijos_html)
+
+
+def ast_html(nodo):
+    if nodo is None:
+        return ""
+
+    # Bloques (listas de instrucciones) se pintan como hermanos.
+    if isinstance(nodo, (list, tuple)):
+        return "".join(ast_html(hijo) for hijo in nodo)
+
+    tipo = type(nodo).__name__
+    etiqueta = NOMBRES_BONITOS.get(tipo, tipo)
+
+    if tipo == "Programa":
+        return _caja(etiqueta, ast_html(nodo.instrucciones))
+
+    if tipo == "Declaracion":
+        contenido = f"{etiqueta}<br>{nodo.nombre}: {nodo.tipo}"
+        hijos = _grupo("valor", ast_html(nodo.expr)) if nodo.expr is not None else ""
+        return _caja(contenido, hijos)
+
+    if tipo == "Asignacion":
+        return _caja(f"{etiqueta}<br>{nodo.nombre} =", ast_html(nodo.expr))
+
+    if tipo == "Si":
+        hijos = (
+            _grupo("condición", ast_html(nodo.condicion))
+            + _grupo("entonces", ast_html(nodo.bloque_si))
+            + (_grupo("sino", ast_html(nodo.bloque_sino)) if nodo.bloque_sino else "")
+        )
+        return _caja(etiqueta, hijos)
+
+    if tipo == "Ciclo":
+        hijos = _grupo("condición", ast_html(nodo.condicion)) + _grupo(
+            "bloque", ast_html(nodo.bloque)
+        )
+        return _caja(etiqueta, hijos)
+
+    if tipo == "Veces":
+        hijos = (
+            _grupo("inicio", ast_html(nodo.inicializacion))
+            + _grupo("condición", ast_html(nodo.condicion))
+            + _grupo("actualización", ast_html(nodo.actualizacion))
+            + _grupo("bloque", ast_html(nodo.bloque))
+        )
+        return _caja(etiqueta, hijos)
+
+    if tipo == "Ver":
+        return _caja(etiqueta, ast_html(nodo.expr))
+
+    if tipo == "Pedir":
+        return _caja(f"{etiqueta}<br>{nodo.nombre}")
+
+    if tipo == "Numero":
+        return _caja(f"{etiqueta}<br>{nodo.valor}")
+
+    if tipo == "Cadena":
+        return _caja(f'{etiqueta}<br>"{nodo.valor}"')
+
+    if tipo == "Booleano":
+        return _caja(f"{etiqueta}<br>{nodo.valor}")
+
+    if tipo == "Identificador":
+        return _caja(f"{etiqueta}<br>{nodo.nombre}")
+
+    if tipo == "OperacionBinaria":
+        hijos = _grupo("izq", ast_html(nodo.izquierda)) + _grupo(
+            "der", ast_html(nodo.derecha)
+        )
+        return _caja(f"{etiqueta}<br>{nodo.operador}", hijos)
+
+    if tipo == "OperacionUnaria":
+        return _caja(f"{etiqueta}<br>{nodo.operador}", ast_html(nodo.expr))
+
+    # Cualquier clase de nodo futura/no contemplada arriba.
+    return _ast_html_generico(nodo)
+
+
+# =====================================================
+# STEPPER VISUAL DEL PIPELINE
+# =====================================================
+
+def pipeline_html(activo=None):
+    pasos = ["Lexer", "Parser", "AST", "Semántico", "TAC", "Optimización", "VM"]
+    piezas = []
+    for i, paso in enumerate(pasos):
+        piezas.append(f'<span class="paso">{paso}</span>')
+        if i < len(pasos) - 1:
+            piezas.append('<span class="flecha">→</span>')
+    return f'<div class="pipeline">{"".join(piezas)}</div>'
+
+
+# =====================================================
+# EJEMPLOS DE CÓDIGO ESP
+# =====================================================
+
+EJEMPLO_BASICO = """inicio(){
     ent edad = 20;
-    dec promedio = 85.5;
     txt nombre = "Ana";
 
-    si (edad > 18 y edad < 65) {
-        ver("Usuario válido en MiniLang");
-    } sino {
-        ver("Edad fuera de rango");
+    si(edad > 18){
+        ver("Mayor de edad");
     }
 }
 """
 
-EJEMPLO_CICLOS = """inicio() {
+EJEMPLO_CICLO = """inicio(){
     ent contador = 0;
-    ciclo (contador < 5) {
-        ver("Valor iteración: " + contador);
+
+    ciclo(contador < 5){
+        ver(contador);
         contador = contador + 1;
     }
-
-    veces (ent i = 0; i < 3; i = i + 1) {
-        ver("Bucle veces: " + i);
-    }
 }
 """
 
-EJEMPLO_PEDIR = """inicio() {
+EJEMPLO_PEDIR = """inicio(){
     ent nota;
     pedir(nota);
 
-    si (nota >= 60) {
-        ver("¡Aprobado con éxito!");
+    si(nota >= 60){
+        ver("Aprobado");
     } sino {
         ver("Reprobado");
     }
 }
 """
 
-EJEMPLO_OPTIMIZACION = """inicio() {
-    ent resultado_fijo = 2 + 3 * 4;
-    txt saludo = "Hola " + "Mundo";
-    ver(resultado_fijo);
-    ver(saludo);
+EJEMPLO_OPTIMIZACION = """inicio(){
+    ent resultado = 2 + 3 * 4;
+    ver(resultado);
 }
 """
 
 EJEMPLOS = {
-    "✨ Básico (Variables y Condicionales)": EJEMPLO_BASICO,
-    "🔄 Ciclos (While & For / veces)": EJEMPLO_CICLOS,
-    "📥 Entrada interactiva (pedir)": EJEMPLO_PEDIR,
-    "⚡ Optimización (constantes plegadas)": EJEMPLO_OPTIMIZACION,
+    "✨ Variables y Condicionales": EJEMPLO_BASICO,
+    "🔄 Ciclos": EJEMPLO_CICLO,
+    "📥 Entrada de datos": EJEMPLO_PEDIR,
+    "⚡ Optimización": EJEMPLO_OPTIMIZACION,
 }
+
+
+# =====================================================
+# VARIABLES DE SESIÓN
+# =====================================================
 
 if "codigo" not in st.session_state:
     st.session_state["codigo"] = EJEMPLO_BASICO
 
-# ---------------------------------------------------------------------------
-# Encabezado Hero con Créditos para Genesis y Anny
-# ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <div class="hero-container">
-        <div>
-            <p class="titulo-esp">🌸 MiniLang ESP</p>
-            <p class="subtitulo-esp">Compilador Didáctico e Interactivo · IS913 Diseño de Compiladores · UNAH<br>
-            <span style="color: #7c3aed; font-size: 0.9rem; font-weight: 600;">Creado por Genesis & Anny</span></p>
-        </div>
-        <div style="text-align: right; background: rgba(255,255,255,0.7); padding: 10px 18px; border-radius: 12px; border: 1px solid #e9d5ff;">
-            <span style="font-size: 0.8rem; color: #6b21a8; font-weight: 700; display: block;">✨ PIPELINE ACTIVO</span>
-            <span style="font-size: 0.75rem; color: #475569;">Léxico ➔ Sintáctico ➔ Semántico ➔ TAC ➔ Optimización ➔ VM</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+if "resultado" not in st.session_state:
+    st.session_state["resultado"] = None
 
-# ---------------------------------------------------------------------------
-# Pestañas principales de navegación superior (Incluyendo Manual en PDF)
-# ---------------------------------------------------------------------------
-tab_compilador, tab_manual = st.tabs(["🖥️ Entorno de Ejecución y Pruebas", "📖 Manual de Uso del Compilador"])
+# --- FIX editor que no se refrescaba ---
+# st_ace recibe key="editor" fijo. Cuando un widget de Streamlit
+# tiene un 'key', su valor queda "anclado" en
+# st.session_state["editor"] desde la primera vez que se dibuja,
+# y en las siguientes ejecuciones IGNORA el argumento 'value=',
+# aunque cambiemos st.session_state["codigo"] y hagamos st.rerun().
+# Por eso "Cargar ejemplo" y "Subir archivo" no se reflejaban en
+# el editor.
+#
+# La solución es que el 'key' del editor cambie cada vez que el
+# código cambia (ejemplo cargado o archivo subido). Al cambiar el
+# key, Streamlit trata el editor como un widget NUEVO y sí toma el
+# 'value' actualizado. Este contador es el que se usa para armar
+# ese key dinámico (ver más abajo: key=f"editor_{editor_version}").
+if "editor_version" not in st.session_state:
+    st.session_state["editor_version"] = 0
 
-with tab_compilador:
-    col_ctrl1, col_ctrl2, col_ctrl3 = st.columns([2, 2, 2], gap="small")
+# Guarda el identificador del último archivo ya cargado, para no
+# volver a procesarlo (y volver a hacer rerun) en cada ejecución
+# posterior mientras el file_uploader siga mostrando ese mismo
+# archivo (Streamlit no lo "limpia" solo entre reruns).
+if "archivo_procesado" not in st.session_state:
+    st.session_state["archivo_procesado"] = None
 
-    with col_ctrl1:
-        ejemplo_sel = st.selectbox("📂 Cargar ejemplo predefinido:", list(EJEMPLOS.keys()), label_visibility="collapsed")
-        if st.button("📥 Cargar Ejemplo en el Editor", use_container_width=True, type="secondary"):
-            st.session_state["codigo"] = EJEMPLOS[ejemplo_sel]
-            st.rerun()
 
-    with col_ctrl2:
-        archivo_subido = st.file_uploader(
-            "Subir archivo fuente (.esp / .txt)",
-            type=["esp", "txt", "code"],
-            help="Sube un archivo de texto con código MiniLang ESP.",
-            label_visibility="collapsed"
-        )
-        if archivo_subido is not None:
-            codigo_leido = archivo_subido.read().decode("utf-8")
-            st.session_state["codigo"] = codigo_leido
-            st.success(f"¡'{archivo_subido.name}' cargado!")
-            st.rerun()
+# =====================================================
+# ENCABEZADO PRINCIPAL
+# =====================================================
 
-    with col_ctrl3:
-        entradas_txt = st.text_input(
-            "Entradas para pedir() separadas por coma",
-            value=st.session_state.get("entradas_txt", ""),
-            placeholder="Valores para pedir() (ej: 85, 90)",
-            key="input_entradas_txt"
-        )
+with st.container(border=True):
+    st.markdown('<p class="titulo">🌸 MiniLang ESP</p>', unsafe_allow_html=True)
+    st.markdown(
+        '<p class="subtitulo">Compilador didáctico de lenguaje ESP · '
+        'IS913 Diseño de Compiladores - UNAH · Creado por Genesis & Anny</p>',
+        unsafe_allow_html=True,
+    )
 
-    st.markdown("<div style='margin-top: 1rem;'></div>", unsafe_allow_html=True)
 
-    col_editor, col_resultado = st.columns(2, gap="medium")
+# =====================================================
+# PESTAÑAS PRINCIPALES
+# =====================================================
+
+tab_compilar, tab_manual = st.tabs(["🖥️ Compilador", "📖 Manual"])
+
+
+# =====================================================
+# PESTAÑA DEL COMPILADOR
+# =====================================================
+
+with tab_compilar:
+
+    # -------------------------------------------------
+    # CONFIGURACIÓN, EDITOR Y RESULTADO — en paralelo
+    # (misma fila, para que se vea equilibrado)
+    # -------------------------------------------------
+    col_config, col_editor, col_resultado = st.columns([1, 2, 2], gap="medium")
+
+    with col_config:
+        with st.container(border=True):
+            st.markdown("**⚙️ Configuración**")
+
+            ejemplo = st.selectbox("Ejemplo", list(EJEMPLOS.keys()))
+            if st.button("📥 Cargar ejemplo", width="stretch"):
+                st.session_state["codigo"] = EJEMPLOS[ejemplo]
+                # Cambia el key del editor para forzar que tome
+                # el nuevo 'value' en el próximo render.
+                st.session_state["editor_version"] += 1
+                st.rerun()
+
+            archivo = st.file_uploader("Subir archivo ESP", type=["esp", "txt"])
+            if archivo is not None:
+                # Identificador único del archivo actual: usamos
+                # file_id si el runtime de Streamlit lo expone, y si
+                # no, una combinación de nombre + tamaño como respaldo.
+                identificador = getattr(archivo, "file_id", None) or f"{archivo.name}_{archivo.size}"
+
+                # Solo procesamos y reiniciamos el editor si es un
+                # archivo distinto al último que ya cargamos. Sin este
+                # control, como 'archivo' sigue presente en cada rerun,
+                # el bloque se repetiría infinitamente (rerun -> sigue
+                # habiendo archivo -> vuelve a "cargarlo" -> rerun...).
+                if identificador != st.session_state["archivo_procesado"]:
+                    contenido = archivo.read().decode("utf-8")
+                    st.session_state["codigo"] = contenido
+                    st.session_state["editor_version"] += 1
+                    st.session_state["archivo_procesado"] = identificador
+                    st.success("Archivo cargado")
+                    st.rerun()
+
+            entradas = st.text_input(
+                "Valores para pedir()",
+                placeholder="Ejemplo: 80,90",
+            )
 
     with col_editor:
-        st.markdown('<div class="tarjeta">', unsafe_allow_html=True)
-        st.markdown("#### 📝 Código Fuente (MiniLang ESP)")
-        codigo = st.text_area(
-            "editor",
+        st.markdown("#### 📝 Código Fuente ESP")
+
+        codigo = st_ace(
             value=st.session_state["codigo"],
-            height=390,
-            label_visibility="collapsed",
-            key="editor_codigo",
+            language="python",
+            theme="katzenmilch",  # tema claro/beige
+            height=380,
+            font_size=15,
+            tab_size=4,
+            show_gutter=True,
+            show_print_margin=False,
+            wrap=False,
+            auto_update=True,  # toma los cambios mientras escribes, sin
+            # necesitar clic afuera o Ctrl+Enter
+            # Key dinámico: cambia cada vez que se carga un ejemplo o
+            # se sube un archivo, para que el editor tome el nuevo
+            # 'value' en vez de aferrarse al que tenía guardado.
+            key=f"editor_{st.session_state['editor_version']}",
         )
-        st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
-        compilar_click = st.button("▶️ Compilar y Ejecutar Pipeline", type="primary", use_container_width=True)
-        st.markdown("</div>", unsafe_allow_html=True)
+
+        compilar_click = st.button(
+            "▶️ Compilar y Ejecutar", type="primary", width="stretch"
+        )
 
     with col_resultado:
-        st.markdown('<div class="tarjeta">', unsafe_allow_html=True)
-        st.markdown("#### 📤 Consola y Estado de Compilación")
+        st.markdown("#### 🖥️ Resultado")
 
         if compilar_click:
-            texto_ent = entradas_txt.replace(",", "\n")
-            entradas = [l.strip() for l in texto_ent.splitlines() if l.strip()] if texto_ent else []
-            resultado = compilar(codigo, entradas_simuladas=entradas)
-            st.session_state["resultado"] = resultado
+            try:
+                lista_entradas = []
+                if entradas:
+                    lista_entradas = [x.strip() for x in entradas.split(",")]
 
-        resultado = st.session_state.get("resultado")
+                resultado = compilar(codigo, entradas_simuladas=lista_entradas)
+                st.session_state["resultado"] = resultado
+
+            except Exception as e:
+                st.error(str(e))
+
+        resultado = st.session_state["resultado"]
 
         if resultado is None:
-            st.info("💡 Escribe o carga un fragmento de código y presiona **Compilar y Ejecutar Pipeline**.")
-            st.markdown("<div style='height: 195px;'></div>", unsafe_allow_html=True)
+            st.info("Escribe código ESP y presiona compilar")
         else:
             if resultado.exito:
-                st.markdown('<div style="margin-bottom: 0.8rem;"><span class="badge-ok">✔ Compilación y Ejecución Exitosa</span></div>', unsafe_allow_html=True)
+                st.success("✔ Compilación exitosa")
             else:
-                fase_err = getattr(resultado, 'fase_alcanzada', 'Desconocida')
-                st.markdown(f'<div style="margin-bottom: 0.8rem;"><span class="badge-error">✘ Interrumpido en fase: {fase_err}</span></div>', unsafe_allow_html=True)
+                st.error("✘ Error durante compilación")
 
-            st.markdown("**🖥️ Salida Estándar (`ver`)**")
-            contenido_consola = "\n".join(resultado.salida) if resultado.salida else "(Sin salida impresa en consola)"
-            st.markdown(f'<div class="consola">{contenido_consola}</div>', unsafe_allow_html=True)
+                # Detalle inmediato de los errores, sin tener que
+                # ir hasta la pestaña "Errores" más abajo.
+                if getattr(resultado, "errores", None):
+                    for error in resultado.errores:
+                        st.markdown(
+                            f'<div class="error-box">'
+                            f'<b>Fase:</b> {error.get("fase", "")}<br>'
+                            f'<b>Línea:</b> {error.get("linea", "")}<br>'
+                            f'<b>Mensaje:</b> {error.get("mensaje", "")}'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
 
-            if resultado.errores:
-                st.markdown("<div style='margin-top: 0.8rem;'></div>", unsafe_allow_html=True)
-                st.markdown("**🚨 Errores Detectados en el Análisis**")
-                for err in resultado.errores:
-                    st.markdown(
-                        f'<div class="error-box"><b>[{err.get("fase", "Error")}]</b> Línea {err.get("linea", "?")}: '
-                        f'{err.get("mensaje", str(err))}</div>',
-                        unsafe_allow_html=True,
-                    )
+            st.markdown("**Salida**")
+            salida = (
+                "\n".join(resultado.salida) if resultado.salida else "(sin salida)"
+            )
+            st.code(salida, language="text")
 
-        st.markdown("</div>", unsafe_allow_html=True)
-
+    # -------------------------------------------------
+    # INSPECCIÓN DEL COMPILADOR (todas las fases juntas)
+    # -------------------------------------------------
     if st.session_state.get("resultado") is not None:
         resultado = st.session_state["resultado"]
 
-        st.markdown("---")
-        st.markdown("### 🔍 Inspección Profunda del Compilador (Fases del Pipeline)")
-        st.caption(
-            "El orden real de las fases es: Léxico → Sintáctico → Semántico/Ejecución → "
-            "**Código Intermedio (TAC)** → **Optimización** → Código Final. Por eso el TAC "
-            "de abajo se muestra *sin* optimizar, y el código final ya *con* las optimizaciones aplicadas."
-        )
+        st.divider()
+        st.markdown("#### 🔍 Inspección del Compilador")
+        st.markdown(pipeline_html(), unsafe_allow_html=True)
 
-        tab_tokens, tab_ast, tab_simbolos, tab_tac, tab_opt, tab_final = st.tabs(
+        (
+            tab_tokens,
+            tab_ast,
+            tab_simbolos,
+            tab_tac,
+            tab_opt,
+            tab_final,
+            tab_errores,
+        ) = st.tabs(
             [
-                "🔤 Léxico (Tokens)",
-                "🌳 Árbol de Sintaxis (AST)",
-                "🗂️ Tabla de Símbolos",
-                "🔧 Código Intermedio (TAC)",
+                "🔤 Tokens",
+                "🌳 AST",
+                "🗂️ Símbolos",
+                "🔧 TAC",
                 "⚡ Optimización",
-                "🏭 Código Final (VM)",
+                "🏭 Código Final",
+                "🚨 Errores",
             ]
         )
 
+        # --- TOKENS ---
         with tab_tokens:
-            if getattr(resultado, 'tokens', None):
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "El lexer toma el código fuente y lo convierte en unidades "
+                    "llamadas tokens. Cada token contiene **lexema** (texto "
+                    "original), **token** (categoría interna) y "
+                    "**clasificación** (tipo de elemento)."
+                )
+
+            if getattr(resultado, "tokens", None):
                 df_tokens = pd.DataFrame(resultado.tokens)
-                st.dataframe(df_tokens, use_container_width=True, height=280)
+                # "Lexema" puede mezclar texto, números y None (el
+                # token EOF no tiene lexema). pyarrow, que Streamlit usa
+                # por debajo para pintar la tabla, exige un solo tipo
+                # de dato por columna, así que se pasa todo a texto
+                # solo para mostrarlo.
+                df_tokens["Lexema"] = df_tokens["Lexema"].astype(str)
+                st.dataframe(df_tokens, width="stretch", height=350)
             else:
-                st.info("No hay tokens generados.")
+                st.warning("No se generaron tokens")
 
+        # --- AST ---
         with tab_ast:
-            st.info(
-                "🌳 **Árbol Sintáctico Abstracto (AST):** jerarquía de nodos producida por "
-                "el parser. Este árbol ya refleja las optimizaciones aplicadas (fase 5)."
-            )
-            ast_data = getattr(resultado, 'ast', None)
-            if ast_data:
-                texto_arbol = formatear_ast(ast_data)
-                st.code(texto_arbol, language="text")
-            else:
-                st.warning("⚠️ No se generó un AST válido (revisa si hay errores léxicos/sintácticos).")
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "El AST (Árbol de Sintaxis Abstracta) se genera durante la "
+                    "fase sintáctica y representa la estructura del programa "
+                    "mediante nodos, por ejemplo una `Declaración` con su "
+                    "`Tipo` y su `Valor`."
+                )
 
+            ast = getattr(resultado, "ast", None)
+            if ast:
+                st.markdown(ast_html(ast), unsafe_allow_html=True)
+            else:
+                st.warning("No se generó AST")
+
+        # --- SÍMBOLOS ---
         with tab_simbolos:
-            if getattr(resultado, 'tabla_simbolos', None):
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "La tabla de símbolos almacena las variables declaradas "
+                    "durante el análisis del programa: **nombre**, **tipo** y "
+                    "**valor**."
+                )
+
+            if getattr(resultado, "tabla_simbolos", None):
                 df_simbolos = pd.DataFrame(resultado.tabla_simbolos)
-                st.dataframe(df_simbolos, use_container_width=True, height=250)
+                # Esto es justo lo que estaba causando el error de pyarrow:
+                # "Valor" mezcla int, float, str y bool en la misma tabla,
+                # porque un programa ESP normal declara variables de
+                # varios tipos ('ent', 'dec', 'txt', 'log') a la vez.
+                # pyarrow exige un único tipo por columna para poder
+                # renderizarla, así que se convierte a texto solo para
+                # mostrarla (el valor real en el intérprete no cambia).
+                df_simbolos["Valor"] = df_simbolos["Valor"].astype(str)
+                st.dataframe(df_simbolos, width="stretch")
             else:
-                st.info("La tabla de símbolos se encuentra vacía.")
+                st.info("No hay símbolos registrados")
 
+        # --- TAC ---
         with tab_tac:
-            st.info("🔧 **Código de Tres Direcciones (TAC), SIN optimizar todavía** — se genera antes de la fase de optimización.")
-            if getattr(resultado, 'codigo_intermedio', None):
-                st.code("\n".join(resultado.codigo_intermedio), language="text")
-            else:
-                st.info("No se generó Código de Tres Direcciones.")
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "El TAC (Código de Tres Direcciones) es una representación "
+                    "intermedia que simplifica las instrucciones del programa, "
+                    "dividiendo cada operación en pasos pequeños."
+                )
 
+            codigo_tac = getattr(resultado, "codigo_intermedio", None)
+            if codigo_tac:
+                st.code("\n".join(codigo_tac), language="text")
+            else:
+                st.info("No se generó código intermedio.")
+
+        # --- OPTIMIZACIÓN ---
         with tab_opt:
-            st.info("⚡ **Plegado de constantes (Constant Folding):** ocurre DESPUÉS del código intermedio, sobre el AST.")
-            if getattr(resultado, 'optimizaciones', None):
-                df_opt = pd.DataFrame(resultado.optimizaciones)
-                st.dataframe(df_opt, use_container_width=True, height=250)
-            else:
-                st.info("No se identificaron expresiones candidatas a optimización estática.")
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "El compilador busca mejorar el código sin cambiar el "
+                    "resultado. Ejemplo: `2 + 3 * 4` se convierte en `14` "
+                    "mediante una técnica llamada **plegado de constantes**."
+                )
 
+            optimizaciones = getattr(resultado, "optimizaciones", None)
+            if optimizaciones:
+                df_opt = pd.DataFrame(optimizaciones)
+                st.dataframe(df_opt, width="stretch")
+            else:
+                st.info("No se realizaron optimizaciones.")
+
+        # --- CÓDIGO FINAL ---
         with tab_final:
-            st.info("🏭 **Código final (bytecode), YA optimizado** — ejecutado y verificado con nuestra propia máquina virtual.")
-            if getattr(resultado, 'codigo_final', None):
-                st.code("\n".join(resultado.codigo_final), language="text")
-                if resultado.vm_coincide:
-                    st.success("✔ La salida de la máquina virtual coincide exactamente con la del intérprete.")
-                elif resultado.vm_coincide is False:
-                    st.error("✘ La salida de la VM NO coincide con la del intérprete.")
-            else:
-                st.info("No se generó código final de máquina virtual.")
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "Esta es la salida final generada por el compilador. La "
+                    "máquina virtual utiliza estas instrucciones para ejecutar "
+                    "el programa."
+                )
 
-# ---------------------------------------------------------------------------
-# Pestaña del Manual de Uso: el PDF oficial ya viene incluido con el
-# proyecto (Manual_Usuario_ESP.pdf) y se muestra automáticamente — nadie
-# tiene que subir nada para poder consultarlo.
-# ---------------------------------------------------------------------------
+            codigo_final = getattr(resultado, "codigo_final", None)
+            if codigo_final:
+                st.code("\n".join(codigo_final), language="text")
+
+                if getattr(resultado, "vm_coincide", False):
+                    st.success("✔ La salida VM coincide con la ejecución original")
+                else:
+                    st.warning("La salida VM no fue comparada.")
+            else:
+                st.info("No existe código final generado.")
+
+        # --- ERRORES ---
+        with tab_errores:
+            with st.expander("ℹ️ ¿Qué es esto?"):
+                st.markdown(
+                    "El compilador puede detectar errores **léxicos** "
+                    "(caracteres no reconocidos), **sintácticos** (estructura "
+                    "incorrecta) o **semánticos** (errores de significado)."
+                )
+
+            if resultado.errores:
+                for error in resultado.errores:
+                    st.markdown(
+                        f'<div class="error-box">'
+                        f'<b>Fase:</b> {error.get("fase", "")}<br>'
+                        f'<b>Línea:</b> {error.get("linea", "")}<br>'
+                        f'<b>Mensaje:</b> {error.get("mensaje", "")}'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.success("✔ No se encontraron errores")
+
+
+# =====================================================
+# MANUAL DE USUARIO
+# =====================================================
+
 with tab_manual:
-    st.markdown("## 📖 Manual de Uso e Instrucciones del Compilador MiniLang ESP")
+    st.markdown("### 📖 Manual de Usuario")
     st.markdown(
-        "Este es el manual oficial del proyecto. Si no sabes cómo escribir código en "
-        "MiniLang ESP o cómo usar esta aplicación, aquí encontrarás todo explicado."
+        "Aquí se encuentra la documentación del lenguaje ESP: estructura del "
+        "programa, declaración de variables, condicionales, ciclos y entrada/"
+        "salida de datos."
     )
 
-    if MANUAL_PDF_BYTES:
-        col_pdf_ver, col_pdf_info = st.columns([2, 1], gap="medium")
-
-        with col_pdf_ver:
-            st.markdown('<div class="tarjeta">', unsafe_allow_html=True)
-            st.markdown("#### 👁️ Manual de Usuario")
-            pdf_display = (
-                f'<iframe src="data:application/pdf;base64,{MANUAL_PDF_BASE64}" '
-                f'width="100%" height="640px" style="border-radius: 10px; border: 1px solid #e9d5ff;"></iframe>'
-            )
-            st.markdown(pdf_display, unsafe_allow_html=True)
-            st.markdown("</div>", unsafe_allow_html=True)
-
-        with col_pdf_info:
-            st.markdown('<div class="tarjeta">', unsafe_allow_html=True)
-            st.markdown("#### 📥 Descargar")
-            st.download_button(
-                label="Descargar Manual (PDF)",
-                data=MANUAL_PDF_BYTES,
-                file_name="Manual_Usuario_ESP.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
-
-            st.markdown('<div class="tarjeta">', unsafe_allow_html=True)
-            st.markdown("#### 💡 Guía Rápida")
-            st.markdown(
-                """
-                1. **Edición:** escribe tu código en el editor o carga un ejemplo.
-                2. **Archivos:** puedes subir un `.esp`/`.txt` con el botón superior.
-                3. **Ejecución:** presiona **Compilar y Ejecutar Pipeline**.
-                4. **Inspección:** explora las pestañas de Tokens, AST, TAC,
-                   Optimización y Código Final para ver cada fase por dentro.
-                """
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
-    else:
-        st.error(
-            "⚠️ No se encontró el archivo Manual_Usuario_ESP.pdf junto a esta app. "
-            "Asegúrate de que el PDF esté en la misma carpeta que app.py al desplegar."
+    if PDF_BYTES:
+        pdf_view = (
+            f'<iframe src="data:application/pdf;base64,{PDF_BASE64}" '
+            f'width="100%" height="700px" style="border-radius:15px"></iframe>'
         )
+        st.markdown(pdf_view, unsafe_allow_html=True)
+
+        st.download_button(
+            "📥 Descargar Manual",
+            data=PDF_BYTES,
+            file_name="Manual_Usuario_ESP.pdf",
+            mime="application/pdf",
+        )
+    else:
+        st.warning("No se encontró Manual_Usuario_ESP.pdf")
