@@ -132,14 +132,25 @@ TIPOS_DATO = {"ENT", "DEC", "TXT", "LOG"}
 # así que el patrón que va primero en esta lista "gana" cuando hay
 # ambigüedad.
 _ESPECIFICACION_TOKENS = [
-    ("COMENTARIO", r"//[^\n]*"),        # comentarios de una línea
-    ("NUEVA_LINEA", r"\n"),             # para llevar la cuenta de líneas
-    ("ESPACIO", r"[ \t\r]+"),           # espacios/tabs, se descartan
-    ("CADENA", r'"[^"\n]*"'),           # texto entre comillas dobles
-    ("NUMERO", r"\d+(\.\d+)?"),         # enteros y decimales
-    ("ID", r"[a-zA-Z_][a-zA-Z0-9_]*"),  # nombres de variable / palabras reservadas
-    ("OP_IGUALDAD", r"==|!="),          # va antes que ASIGNAR, ver nota arriba
-    ("OP_REL_DOBLE", r">=|<="),         # va antes que OP_REL por la misma razón
+    ("COMENTARIO", r"//[^\n]*"),
+    ("NUEVA_LINEA", r"\n"),
+    ("ESPACIO", r"[ \t\r]+"),
+    ("CADENA", r'"[^"\n]*"'),
+
+    # Detecta nombres inválidos que empiezan con números
+    # Ejemplos: 8edad, 123abc, 2variable
+    ("ID_INVALIDO", r"\d+[a-zA-Z_][a-zA-Z0-9_]*"),
+
+    ("NUMERO", r"\d+(\.\d+)?"),
+
+    # Identificadores correctos:
+    # edad
+    # contador1
+    # _nombre
+    ("ID", r"[a-zA-Z_][a-zA-Z0-9_]*"),
+
+    ("OP_IGUALDAD", r"==|!="),
+    ("OP_REL_DOBLE", r">=|<="),
     ("OP_REL", r"[><]"),
     ("ASIGNAR", r"="),
     ("OP_ARIT", r"[+\-*/]"),
@@ -149,7 +160,7 @@ _ESPECIFICACION_TOKENS = [
     ("PAREN_DER", r"\)"),
     ("PUNTOCOMA", r";"),
     ("COMA", r","),
-    ("DESCONOCIDO", r".")               # cualquier otra cosa: error léxico
+    ("DESCONOCIDO", r".")
 ]
 
 # Se arma UNA sola expresión regular combinando todos los patrones de
@@ -192,6 +203,13 @@ def tokenizar(codigo):
 
         if tipo == "DESCONOCIDO":
             raise LexError(f"carácter no reconocido '{valor}'", linea, columna)
+
+        if tipo == "ID_INVALIDO":
+            raise LexError(
+                f"identificador inválido '{valor}', no puede iniciar con un número",
+                linea,
+                columna
+            )
 
         # Si el texto reconocido como ID en realidad es una palabra
         # reservada (ej. "ent", "si", "ciclo"), se cambia el tipo de
